@@ -85,15 +85,18 @@ EOF
 ln -s ../../facade/bin/relay-gate.env "$INSTALL/ops/bin/relay-gate.env"
 
 if [ "$MODE" = podman ]; then
-  for tag in "${!BACK_VERSIONS[@]}"; do
-    podman build -q --network=host -t "localhost/sample-batch-back:$tag" "$WORK/impl/back-$tag"
-  done
-  podman build -q --network=host -t localhost/sample-batch-fore:v1.0.0 "$WORK/impl/fore"
-  # 新旧それぞれのイメージに、relay-gate の要るコマンドがそろっているかを確かめる
-  for image in sample-batch-back:v1.1.0 sample-batch-fore:v1.0.0; do
-    podman build -q --network=host -f "$RELAY_GATE_SRC/container/Containerfile" --target relay-gate \
-      --build-arg "JOB_IMAGE=localhost/$image" --build-arg EXTRA_COMMANDS=psql -t localhost/relay-gate:verify "$RELAY_GATE_SRC"
-  done
+  # SKIP_IMAGE_BUILD=1 なら、作ってあるイメージをそのまま使う(外へつながらない環境で、podman load したとき)
+  if [ "${SKIP_IMAGE_BUILD:-}" != 1 ]; then
+    for tag in "${!BACK_VERSIONS[@]}"; do
+      podman build -q --network=host -t "localhost/sample-batch-back:$tag" "$WORK/impl/back-$tag"
+    done
+    podman build -q --network=host -t localhost/sample-batch-fore:v1.0.0 "$WORK/impl/fore"
+    # 新旧それぞれのイメージに、relay-gate の要るコマンドがそろっているかを確かめる
+    for image in sample-batch-back:v1.1.0 sample-batch-fore:v1.0.0; do
+      podman build -q --network=host -f "$RELAY_GATE_SRC/container/Containerfile" --target relay-gate \
+        --build-arg "JOB_IMAGE=localhost/$image" --build-arg EXTRA_COMMANDS=psql -t localhost/relay-gate:verify "$RELAY_GATE_SRC"
+    done
+  fi
   cat >>"$INSTALL/facade/bin/relay-gate.env" <<EOF
 RELAY_GATE_IMAGE=localhost/relay-gate:verify
 JOB_IMAGE=localhost/sample-batch-fore:v1.0.0

@@ -38,7 +38,9 @@ relay-gate/verify.sh podman   # 場面を順に動かして確かめる(1〜2 �
 | `podman` | 新旧別々のイメージを、実行のたびにコンテナで動かす |
 | `ssh` | 新旧別々のサーバー(sshd のコンテナ)へ SSH で入って動かす。`~/.ssh/config` の先頭に読み込みの行を 1 行足す |
 
-イメージは手元で作るだけで、どこにも push しません。
+イメージは手元で作るだけで、どこにも push しません。 外へつながらないサーバーでは、作ったイメージを `podman save` / `podman load` で運び、`SKIP_IMAGE_BUILD=1` を付けて `setup.sh` を動かします。
+
+SELinux が有効なサーバーで `podman` の形を試すときは、`setup.sh` の後に `chcon -R -t container_file_t ~/relay-gate-verify/podman` を実行します。
 
 後片付け:
 
@@ -63,6 +65,14 @@ relay-gate/setup.sh podman && relay-gate/verify-background-order.sh podman   # h
 
 ```sh
 relay-gate/setup.sh podman && relay-gate/verify-cutover.sh podman   # host、ssh でも動く
+```
+
+### 2 つのサーバーで記録の置き場を共有する
+
+サーバーの代わりのコンテナを 2 つ立て、設定・設置先・記録の置き場を共有して確かめます。片方で動かした back をもう片方から見回り、中止でき、back の順番もサーバーをまたいで守られます。
+
+```sh
+relay-gate/setup.sh host && relay-gate/verify-shared.sh host
 ```
 
 ### fore と back でジョブの流れや粒度が違うとき

@@ -6,7 +6,7 @@ latest() { ls "$WORK/var/facade" | grep -- "-$1-" | sort | tail -n 1; }
 # 業務ジョブを動かす。結果は status / elapsed / run(この起動でできた実行)
 job() {
   local s=$SECONDS before
-  before="$(ls "$WORK/var/facade")"
+  before="$(ls "$WORK/var/facade" 2>/dev/null)"
   "$INSTALL/facade/bin/relay-gate.sh" "$@" >/dev/null 2>&1
   status=$?
   elapsed=$((SECONDS - s))
