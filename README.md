@@ -82,6 +82,14 @@ export WORK=/mnt/share/host
 relay-gate/setup.sh host && SERVERS="<A の ssh 先> <B の ssh 先>" relay-gate/verify-shared.sh host
 ```
 
+### fore の取込が入力を片づけるとき
+
+fore の取込が、読んだ入力を入力の置き場から片づける場合(`--done-dir`)です。back は fore の後から読むことがあるので、同じ場所を読ませると入力が無く失敗します。back には入力の複製を読ませます。
+
+```sh
+relay-gate/setup.sh podman && relay-gate/verify-consume.sh podman   # host、ssh でも動く
+```
+
 ### fore と back でジョブの流れや粒度が違うとき
 
 ジョブスケジューラが起動するのは fore のジョブなので、back の側はジョブマップの対応付けで合わせます。

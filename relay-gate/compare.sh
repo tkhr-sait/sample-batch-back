@@ -10,7 +10,7 @@ elif [ "${1:-}" = --job ] && [ $# -ge 2 ]; then
   # 動作確認用のジョブは業務データを出さない
   [[ "$2" != PROBE* ]] || { echo "skip: $2 has no output"; exit 0; }
   [ $# -ge 3 ] || { echo "error: business date is missing" >&2; exit 6; }
-  target="$3/${2%_SLOW}"
+  target="$3/${2%%_*}"
 else
   echo "error: usage: compare.sh --job JOB_ID DATE | --full" >&2
   exit 6
