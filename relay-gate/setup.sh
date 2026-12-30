@@ -64,9 +64,10 @@ PROBE_BACKSLOW probe
 PROBE_3S probe --sleep 3
 PROBE_LONG probe --sleep 60
 EOF
-write_job_map green-job-map.csv "$back_host" "$back_dir" "" back <<'EOF'
+# 遅い環境では、SLOW_WAIT_SEC で「back が遅い取込」の待ち時間を延ばす
+write_job_map green-job-map.csv "$back_host" "$back_dir" "" back <<EOF
 SALES010 import_orders
-SALES010_SLOW import_orders --wait 8
+SALES010_SLOW import_orders --wait ${SLOW_WAIT_SEC:-8}
 SALES020 daily_sales
 SALES030 store_report
 PROBE_OK probe

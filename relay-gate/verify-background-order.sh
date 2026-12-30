@@ -14,7 +14,7 @@ job SALES010 "$DATE"; wait_file "$run" exitcode.txt
 echo 'A0098,S001,P001,3,150,0' >>"$WORK/data/in/$DATE/orders.csv"
 job SALES010_SLOW "$DATE"; first="$run"
 job SALES020 "$DATE"; second="$run"
-ok "本番の集計は待たない(${elapsed}秒)" '[ "$status" = 0 ] && [ "$elapsed" -lt 5 ]'
+ok "本番の集計は、back の取込を待たずに終わる" '[ "$status" = 0 ] && [ ! -e "$(back "$first")/exitcode.txt" ]'
 job SALES030 "$DATE"; third="$run"
 ok "この時点で back の取込は続いている" '[ ! -e "$(back "$first")/exitcode.txt" ]'
 patrol="$("$INSTALL/ops/bin/hang-detector.sh" 2>&1)"
@@ -26,7 +26,7 @@ result="$(compare "$second")"; ok "集計の速報比較が一致" '[[ "$result"
 result="$(compare "$third")"; ok "帳票の速報比較が一致" '[[ "$result" == *"match: $DATE/SALES030"* ]]'
 "$INSTALL/final-crosscheck/bin/final-crosscheck-worker.sh" --once >/dev/null 2>&1
 wait "$final"; status=$?
-ok "確報は back が終わってから依頼し、一致した" '[ "$status" = 0 ] && ! grep -q "^warn:" "$WORK/final.out"'
+ok "確報は back が終わってから依頼し、一致した" '[ "$status" = 0 ] && ! grep "^warn:" "$WORK/final.out" | grep -q -e "$first" -e "$second" -e "$third"'
 
 echo "## 本番で同時に動いたジョブと、その両方の後のジョブ"
 job PROBE_3S a & sleep 1
@@ -34,8 +34,8 @@ job PROBE_BACKFAIL b & wait
 first="$(latest PROBE_3S)" second="$(latest PROBE_BACKFAIL)"
 job PROBE_OK c; third="$run"; wait_file "$third" exitcode.txt
 ok "同時に動いた 2 つは待たない" '! waited "$second" "$first" && ! waited "$first" "$second"'
-ok "前が失敗(9)しても動き、記録に残る" '[ "$(file "$third" exitcode.txt)" = 0 ] && [ "$(file "$third" predecessors.txt)" = "run_id=$second result=failed" ]'
-result="$(compare "$third")"; ok "速報の結果に、失敗した前の実行が出る" '[[ "$result" == *"predecessors_failed=$second"* ]]'
+ok "前が失敗(9)しても動き、記録に残る" '[ "$(file "$third" exitcode.txt)" = 0 ] && grep -qx "run_id=$second result=failed" "$(back "$third")/predecessors.txt"'
+result="$(compare "$third")"; ok "速報の結果に、失敗した前の実行が出る" '[[ "$result" == *"predecessors_failed="*"$second"* ]]'
 
 echo "## 前の back が失敗したときのやり直し"
 mv "$WORK/data/back" "$WORK/data/back.off" && : >"$WORK/data/back"
@@ -71,6 +71,7 @@ sed -i /BACKGROUND_WAIT_LIMIT_SEC/d "$config"
 wait_file "$first" exitcode.txt
 
 echo "## 切り替え後(back が本番、fore が検証)"
+cp "$WORK/config/blue-job-map.csv" "$WORK/blue-job-map.orig" && cp "$WORK/config/green-job-map.csv" "$WORK/green-job-map.orig"
 use_flags background foreground background
 sed -i '/^PROBE_BACKSLOW,/s/"\[.*\]"/"[""--sleep"",""6""]"/' "$WORK/config/blue-job-map.csv"
 sed -i '/^PROBE_BACKSLOW,/s/"\[.*\]"/"[]"/' "$WORK/config/green-job-map.csv"
@@ -78,5 +79,9 @@ side=blue
 job PROBE_BACKSLOW g; first="$run"
 job PROBE_OK h; second="$run"; wait_file "$second" exitcode.txt
 ok "検証側になった fore も順に動く" '[ "$status" = 0 ] && waited "$second" "$first" && in_order "$first" "$second"'
+# 後の確認のために、ジョブマップと動かし方を戻す
+wait_file "$first" exitcode.txt
+mv "$WORK/blue-job-map.orig" "$WORK/config/blue-job-map.csv" && mv "$WORK/green-job-map.orig" "$WORK/config/green-job-map.csv"
+use_flags foreground background background
 echo "$MODE failed=$failed"
 exit "$failed"

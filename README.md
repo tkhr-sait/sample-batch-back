@@ -54,7 +54,8 @@ rm -rf ~/relay-gate-verify
 relay-gate は、back を本番の実績と同じ順番で動かします。前のジョブの back が終わる前に、次の back が動くことはありません。確かめるには次を動かします。
 
 ```sh
-relay-gate/setup.sh podman && relay-gate/verify-background-order.sh podman   # host、ssh でも動く。作り直した直後の環境で動かす
+relay-gate/setup.sh podman && relay-gate/verify-background-order.sh podman   # host、ssh でも動く
+# 遅い環境では、back が遅い取込の待ち時間を延ばして作る: SLOW_WAIT_SEC=40 relay-gate/setup.sh podman
 ```
 
 この機能が無い版の relay-gate で試すと、SALES010 の back が長引いたとき、SALES020 の back は取込結果が無いか、前回の取込結果のまま動き、業務処理が正しくても「差分あり」になります。

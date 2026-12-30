@@ -15,10 +15,14 @@ cp -r "$WORK/data/in" "$WORK/data/in-copy"
 sed -i /^SALES010_MOVE,/d "$fore_map" "$back_map"
 line="$(sed -n "/^SALES010,/{s/^SALES010,/SALES010_MOVE,/;s|]\"|,\"\"--done-dir\"\",\"\"$WORK/data/done\"\"]\"|;p}" "$fore_map")" && echo "$line" >>"$fore_map"
 line="$(sed -n '/^SALES010,/{s/^SALES010,/SALES010_MOVE,/;p}' "$back_map")" && echo "$line" >>"$back_map"
+# 前の back が遅いだけのジョブ(入力は読まない)
+sed -i /^PROBE_HOLD,/d "$fore_map" "$back_map"
+line="$(sed -n '/^PROBE_OK,/{s/^PROBE_OK,/PROBE_HOLD,/;p}' "$fore_map")" && echo "$line" >>"$fore_map"
+line="$(sed -n '/^PROBE_OK,/{s/^PROBE_OK,/PROBE_HOLD,/;s/"\[\]"/"[""--sleep"",""5""]"/;p}' "$back_map")" && echo "$line" >>"$back_map"
 put_input() { rm -rf "$WORK/data/done"; cp "$WORK/data/in-copy/$DATE/orders.csv" "$input"; }
 
 echo "## 1. back も同じ場所を読む(前の back を待つ間に、fore が入力を片づける)"
-job SALES010_SLOW "$DATE"
+job PROBE_HOLD x
 job SALES010_MOVE "$DATE"; moved="$run"
 ok "本番の取込は成功し、入力を片づけた" '[ "$status" = 0 ] && [ ! -e "$input" ] && [ -e "$WORK/data/done/$DATE/orders.csv" ]'
 wait_file "$moved" exitcode.txt
@@ -29,7 +33,7 @@ ok "見回りが back の失敗を知らせる" '[[ "$patrol" == *"kind=backgrou
 echo "## 2. back は入力の複製を読む"
 put_input
 sed -i "/^SALES010_MOVE,/s|$WORK/data/in\"|$WORK/data/in-copy\"|" "$back_map"
-job SALES010_SLOW "$DATE"
+job PROBE_HOLD x
 job SALES010_MOVE "$DATE"; moved="$run"
 ok "本番の取込は成功し、入力を片づけた" '[ "$status" = 0 ] && [ ! -e "$input" ]'
 wait_file "$moved" exitcode.txt
@@ -41,6 +45,6 @@ ok "入力が片づいた後でも、back だけをやり直せる" '[ "$(file "
 
 # 後の確認のために、入力とジョブマップを戻す
 put_input
-sed -i /^SALES010_MOVE,/d "$fore_map" "$back_map"
+sed -i -e /^SALES010_MOVE,/d -e /^PROBE_HOLD,/d "$fore_map" "$back_map"
 echo "$MODE failed=$failed"
 exit "$failed"
