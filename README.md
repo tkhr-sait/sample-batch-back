@@ -52,3 +52,13 @@ rm -rf ~/relay-gate-verify
 relay-gate は back の終わりを待たないので、SALES010 の back が長引くと、SALES020 の back は取込結果が無いか、前回の取込結果のまま動きます。前者は失敗、後者は業務処理が正しくても「差分あり」になります。
 
 避けるには、後続ジョブの back が fore の結果を入力にするように、`green-job-map.csv` の SALES020 の `fixed_params` に `--import-dir <fore の出力先>` を足します。
+
+## 試作: back をジョブ定義の順に動かす
+
+`relay-gate/ordered-runner.sh` は、`job-order.csv`(`job_id,after`)を見て、前のジョブの back が終わってから次の back を動かす runner です。fore は待たせません。前の back が失敗したか、待つ上限を過ぎたときは、動かさずに終了コード 75 で終えます。
+
+```sh
+relay-gate/setup.sh podman && relay-gate/verify-order.sh podman   # host でも動く
+```
+
+限界: 待っている間の中止と見回りには対応していません。前のジョブは 1 つだけ書けます。
