@@ -15,10 +15,10 @@ cp -r "$RELAY_GATE_SRC"/{facade,rapid-crosscheck,final-crosscheck,ops} "$INSTALL
 
 # 新旧の実装を版ごとに取り出す
 mkdir "$WORK/impl/fore"
-git -C "$FORE_REPO" archive v1.0.0 | tar -x -C "$WORK/impl/fore"
-for tag in v1.0.0 v1.1.0; do
+git -C "$FORE_REPO" archive HEAD | tar -x -C "$WORK/impl/fore"
+for tag in "${!BACK_VERSIONS[@]}"; do
   mkdir "$WORK/impl/back-$tag"
-  git -C "$BACK_REPO" archive "$tag" | tar -x -C "$WORK/impl/back-$tag"
+  git -C "$BACK_REPO" archive "${BACK_VERSIONS[$tag]}" | tar -x -C "$WORK/impl/back-$tag"
 done
 
 # 管理 DB(PostgreSQL のコンテナ。この環境だけで使うので、パスワードは付けず、このサーバーの中からだけつなげる)
@@ -85,7 +85,7 @@ EOF
 ln -s ../../facade/bin/relay-gate.env "$INSTALL/ops/bin/relay-gate.env"
 
 if [ "$MODE" = podman ]; then
-  for tag in v1.0.0 v1.1.0; do
+  for tag in "${!BACK_VERSIONS[@]}"; do
     podman build -q --network=host -t "localhost/sample-batch-back:$tag" "$WORK/impl/back-$tag"
   done
   podman build -q --network=host -t localhost/sample-batch-fore:v1.0.0 "$WORK/impl/fore"

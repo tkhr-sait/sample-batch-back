@@ -11,6 +11,8 @@ declare -A ports=([host]=55431 [podman]=55432 [ssh]=55433)
 PGPORT_TEST="${ports[$MODE]:?unknown mode: $MODE}"
 PG_CONTAINER="sample-batch-db-$MODE"
 DATE=20261228
+# 新実装の版と、そのコミット
+declare -A BACK_VERSIONS=([v1.0.0]=ca4af21cb562da909a9aa7329ffbf4c09c7671f7 [v1.1.0]=d42b073c8cdebd994cdd6ef1782e433d0873cbf6)
 
 export RELAY_GATE_CONFIG_DIR="$WORK/config" RELAY_GATE_ARTIFACT_ROOT="$WORK/var" RELAY_GATE_LOG_DIR="$WORK/log"
 export PGSERVICEFILE="$WORK/pg_service.conf" COMPARE_DATA_DIR="$WORK/data"
@@ -24,7 +26,7 @@ pg_start() {
 pg_stop() { podman stop -t 5 "$PG_CONTAINER" >/dev/null; }
 
 # 新実装の版を切り替える
-# 引数: 版(git のタグ)
+# 引数: 版(BACK_VERSIONS のキー)
 use_back() {
   rm -f "$WORK/impl/back"
   ln -s "back-$1" "$WORK/impl/back"
