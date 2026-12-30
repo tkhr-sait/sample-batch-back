@@ -22,7 +22,6 @@ rerun() { "$INSTALL/ops/bin/background-rerun.sh" --source-run-id "$1" --role gre
 config="$WORK/config/job-runtime.env"
 use_back v1.1.0
 use_flags foreground background background
-rm -f "$WORK/config/job-order.csv"
 
 echo "## 本番で順に動いた 3 つのジョブ(取込の back だけ遅い)"
 job SALES010 "$DATE"; wait_file "$run" exitcode.txt
@@ -49,37 +48,32 @@ job PROBE_BACKFAIL b & wait
 first="$(latest PROBE_3S)" second="$(latest PROBE_BACKFAIL)"
 job PROBE_OK c; third="$run"; wait_file "$third" exitcode.txt
 ok "同時に動いた 2 つは待たない" '! waited "$second" "$first" && ! waited "$first" "$second"'
-ok "定義が無ければ、前が失敗(9)しても動き、記録に残る" '[ "$(file "$third" exitcode.txt)" = 0 ] && [ "$(file "$third" predecessors.txt)" = "run_id=$second result=failed" ]'
+ok "前が失敗(9)しても動き、記録に残る" '[ "$(file "$third" exitcode.txt)" = 0 ] && [ "$(file "$third" predecessors.txt)" = "run_id=$second result=failed" ]'
 result="$(compare "$third")"; ok "速報の結果に、失敗した前の実行が出る" '[[ "$result" == *"predecessors_failed=$second"* ]]'
 
-echo "## 前の back が失敗する(依存の定義あり)"
-printf 'job_id,after_job_id\nSALES020,SALES010\nSALES030,SALES020\n' >"$WORK/config/job-order.csv"
-ok "定義の検証" '"$INSTALL/facade/bin/validate-config.sh" --job-order "$WORK/config/job-order.csv" | grep -qx status=valid'
+echo "## 前の back が失敗したときのやり直し"
 mv "$WORK/data/back" "$WORK/data/back.off" && : >"$WORK/data/back"
 job SALES010 "$DATE"; first="$run"
 job SALES020 "$DATE"; second="$run"
 ok "本番の集計は成功" '[ "$status" = 0 ]'
-wait_file "$second" skipped.txt
-ok "back の集計は動かさない" '[ "$(file "$second" skipped.txt)" = reason=predecessor-failed ] && [ ! -e "$(back "$second")/exitcode.txt" ]'
-patrol="$("$INSTALL/ops/bin/hang-detector.sh" 2>&1)"
-ok "見回りが検証の未開始を知らせる" '[[ "$patrol" == *"kind=verification-not-started run_id=$second"* ]]'
+wait_file "$second" exitcode.txt
+ok "back の集計は動き、失敗した前の実行が記録に残る" 'grep -qx "run_id=$first result=failed" "$(back "$second")/predecessors.txt"'
 rm "$WORK/data/back" && mv "$WORK/data/back.off" "$WORK/data/back"
 again="$(rerun "$first")"; wait_file "$again" exitcode.txt
 again="$(rerun "$second")"; wait_file "$again" exitcode.txt
 result="$(compare "$again")"
 ok "前から順にやり直すと、集計の速報比較が一致" '[ "$(file "$again" exitcode.txt)" = 0 ] && [[ "$result" == *"match: $DATE/SALES020"* ]]'
-ok "一覧から外れる" '! "$INSTALL/ops/bin/list-anomalies.sh" 2>/dev/null | grep -q "$second"'
-rm "$WORK/config/job-order.csv"
 
-echo "## 待っている back を中止する(管理 DB は停止中)"
+echo "## 管理 DB の停止中と、終わらない back の中止"
 pg_stop
 job SALES010_SLOW "$DATE"; first="$run"
-job PROBE_OK d; second="$run"
-wait_file "$second" waiting.txt
-"$INSTALL/ops/bin/abort-green.sh" --run-id "$second" --yes >/dev/null 2>&1
-job PROBE_OK e; third="$run"; wait_file "$third" exitcode.txt
-ok "中止した back は、前が終わっても動かない" '[ -e "$(back "$second")/aborted.txt" ] && [ ! -e "$(back "$second")/started-at.txt" ]'
-ok "管理 DB が止まっていても順に動く" 'waited "$third" "$first" && in_order "$first" "$third"'
+job PROBE_OK d; second="$run"; wait_file "$second" exitcode.txt
+ok "管理 DB が止まっていても順に動く" 'waited "$second" "$first" && in_order "$first" "$second"'
+job SALES010_SLOW "$DATE"; first="$run"
+job PROBE_OK e; second="$run"; wait_file "$second" waiting.txt
+"$INSTALL/ops/bin/abort-green.sh" --run-id "$first" --yes >/dev/null 2>&1
+wait_file "$second" exitcode.txt
+ok "前の back を中止すると待ちが解け、記録に残る" 'grep -qx "run_id=$first result=aborted" "$(back "$second")/predecessors.txt"'
 pg_start
 
 echo "## 待つ上限"
