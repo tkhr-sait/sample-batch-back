@@ -6,7 +6,7 @@ from .common import read_csv
 
 def net_amount(quantity, price, discount):
     """値引後の金額。明細ごとに円未満を四捨五入する"""
-    return round(quantity * price * (100 - discount) / 100)
+    return (quantity * price * (100 - discount) + 50) // 100
 
 
 def main(job):
