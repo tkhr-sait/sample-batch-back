@@ -75,6 +75,13 @@ relay-gate/setup.sh podman && relay-gate/verify-cutover.sh podman   # host、ssh
 relay-gate/setup.sh host && relay-gate/verify-shared.sh host
 ```
 
+本物のサーバー 2 台(A と B)で確かめるときは、置き場とこのリポジトリを 2 台から同じパスで見えるようにし(NFS なら `lookupcache=positive` を付けてマウントします)、B の側で動かします。A は途中で電源を落とします。
+
+```sh
+export WORK=/mnt/share/host
+relay-gate/setup.sh host && SERVERS="<A の ssh 先> <B の ssh 先>" relay-gate/verify-shared.sh host
+```
+
 ### fore と back でジョブの流れや粒度が違うとき
 
 ジョブスケジューラが起動するのは fore のジョブなので、back の側はジョブマップの対応付けで合わせます。

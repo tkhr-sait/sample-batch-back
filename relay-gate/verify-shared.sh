@@ -1,19 +1,33 @@
 #!/usr/bin/env bash
 # 2 つのサーバーで記録の置き場を共有したときの確認。サーバーの代わりに、ホスト名と PID 名前空間が別のコンテナを 2 つ立て、
 # 設定・設置先・記録の置き場を同じ場所で共有する。setup.sh host で作った環境で動かす
+# 本物のサーバー 2 台で確かめるときは、SERVERS="<A の ssh 先> <B の ssh 先>" を渡す。置き場(WORK)とこのリポジトリは、
+# 2 台とも同じパスで見えるようにしておく(NFS など)。A は途中で電源を落とすので、置き場や管理 DB を持たせない
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/checks.sh"
 [ "$MODE" = host ] || { echo "run with host" >&2; exit 2; }
 OPS="$INSTALL/ops/bin"
-for server in a b; do
-  podman rm -f -t 0 "app-$server" >/dev/null 2>&1
-  podman run -d --name "app-$server" --hostname "app-$server" --network=host -v "$WORK:$WORK" -v "$HERE:$HERE:ro" \
-    -e RELAY_GATE_CONFIG_DIR -e RELAY_GATE_ARTIFACT_ROOT -e RELAY_GATE_LOG_DIR -e PGSERVICEFILE -e COMPARE_DATA_DIR \
-    localhost/sample-batch-back:v1.1.0 sleep infinity >/dev/null || exit 1
-done
-# 引数: サーバー(a | b) コマンド...
-on() { local server="$1"; shift; podman exec "app-$server" "$@"; }
+if [ -n "${SERVERS:-}" ]; then
+  read -r server_a server_b <<<"$SERVERS"
+  # 引数: サーバー(a | b) コマンド...
+  on() {
+    local dest="server_$1"
+    shift
+    ssh "${!dest}" "RELAY_GATE_CONFIG_DIR=$RELAY_GATE_CONFIG_DIR RELAY_GATE_ARTIFACT_ROOT=$RELAY_GATE_ARTIFACT_ROOT RELAY_GATE_LOG_DIR=$RELAY_GATE_LOG_DIR" \
+      "PGSERVICEFILE=$PGSERVICEFILE COMPARE_DATA_DIR=$COMPARE_DATA_DIR $(printf '%q ' "$@")"
+  }
+  lose_a() { ssh "$server_a" sudo -n systemctl poweroff -ff >/dev/null 2>&1; sleep 3; }
+else
+  for server in a b; do
+    podman rm -f -t 0 "app-$server" >/dev/null 2>&1
+    podman run -d --name "app-$server" --hostname "app-$server" --network=host -v "$WORK:$WORK" -v "$HERE:$HERE:ro" \
+      -e RELAY_GATE_CONFIG_DIR -e RELAY_GATE_ARTIFACT_ROOT -e RELAY_GATE_LOG_DIR -e PGSERVICEFILE -e COMPARE_DATA_DIR \
+      localhost/sample-batch-back:v1.1.0 sleep infinity >/dev/null || exit 1
+  done
+  on() { local server="$1"; shift; podman exec "app-$server" "$@"; }
+  lose_a() { podman rm -f -t 0 app-a >/dev/null; }
+fi
 # サーバーで業務ジョブを動かす。結果は status / run
 # 引数: サーバー JOB_ID [PARAM...]
 job_on() {
@@ -65,7 +79,7 @@ ok "A の処理が止まっている" '[ "$(probes a 60)" = 0 ]'
 echo "## 4. 片方のサーバーが消える"
 job_on a PROBE_BACKSLOW z; lost="$run"
 sleep 2
-podman rm -f -t 0 app-a >/dev/null
+lose_a
 job_on b PROBE_OK w; next="$run"
 ok "B の本番は動く" '[ "$status" = 0 ]'
 echo BACKGROUND_WAIT_LIMIT_SEC=5 >>"$WORK/config/job-runtime.env"
@@ -74,6 +88,6 @@ wait_file "$next" exitcode.txt
 ok "消えたサーバーの back は、待つ上限を過ぎたら待たずに動き、記録に残る" 'grep -qx "run_id=$lost result=timeout" "$(back "$next")/predecessors.txt"'
 sed -i /BACKGROUND_WAIT_LIMIT_SEC/d "$WORK/config/job-runtime.env"
 
-podman rm -f -t 0 app-a app-b >/dev/null 2>&1
+[ -n "${SERVERS:-}" ] || podman rm -f -t 0 app-a app-b >/dev/null 2>&1
 echo "$MODE failed=$failed"
 exit "$failed"
