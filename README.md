@@ -52,7 +52,31 @@ rm -rf ~/relay-gate-verify
 relay-gate は、back を本番の実績と同じ順番で動かします。前のジョブの back が終わる前に、次の back が動くことはありません。確かめるには次を動かします。
 
 ```sh
-relay-gate/setup.sh podman && relay-gate/verify-background-order.sh podman   # host でも動く
+relay-gate/setup.sh podman && relay-gate/verify-background-order.sh podman   # host、ssh でも動く。作り直した直後の環境で動かす
 ```
 
 この機能が無い版の relay-gate で試すと、SALES010 の back が長引いたとき、SALES020 の back は取込結果が無いか、前回の取込結果のまま動き、業務処理が正しくても「差分あり」になります。
+
+### 切り替えの通し
+
+`feature-flag.env` だけを書き換えて、fore 単独 → 並行稼働 → back を本番 → back 単独 → 切り戻し と進められることを確かめます。
+
+```sh
+relay-gate/setup.sh podman && relay-gate/verify-cutover.sh podman   # host、ssh でも動く
+```
+
+### fore と back でジョブの流れや粒度が違うとき
+
+ジョブスケジューラが起動するのは fore のジョブなので、back の側はジョブマップの対応付けで合わせます。
+
+```sh
+relay-gate/setup.sh podman && relay-gate/verify-mapping.sh podman   # host、ssh でも動く
+```
+
+| back の形 | 対応付け | 結果 |
+|---|---|---|
+| 2 つのジョブが 1 つの処理にまとまった | 先のジョブに、まとめた処理を割り当てる。後のジョブには、何もせず 0 で終わるスクリプトを割り当てる | 速報・確報とも一致 |
+| ジョブの前に追加の処理が要る | そのジョブに、追加の処理と元の処理を続けて行うスクリプトを割り当てる | 速報・確報とも一致 |
+| 対応する処理が無いジョブを、ジョブマップに書かない | (勧めない) | back が設定エラーで終わり、見回りが毎回知らせる。何もしないスクリプトを割り当てる |
+
+比べる時点で fore と back の出力がそろうように割り当てます。back が先のジョブでまとめて出力しても、relay-gate は back を本番の実績と同じ順番で動かすので、後のジョブの比較までに出力がそろいます。
