@@ -4,7 +4,8 @@
 #   前が成功: 動かす / 前が失敗・時間切れ: 動かさずに終了コード 75 で終える(古い入力での誤った「差分あり」を防ぐ)
 #   前の実行が無い: 動かす(単独で起動した場合)
 # foreground と、やり直し(--execution-spec)では待たない。
-# 設定は job-order.env の STANDARD_RUNNER(標準の slot runner)と WAIT_LIMIT_SEC(待つ上限)
+# 設定は job-order.env の STANDARD_RUNNER(標準の slot runner)と WAIT_LIMIT_SEC(待つ上限)、ORDER_BY(observed で実績からの順番も使う)
+# ORDER_BY=observed: 自分の本番が始まる前に本番が終わっていた実行すべての検証側を待つ。前が失敗していても動かし、待った結果を predecessors.txt に残す
 set -uo pipefail
 config="$RELAY_GATE_CONFIG_DIR"
 settings() { sed -n "s/^$1=//p" "$config/job-order.env" 2>/dev/null; }
@@ -24,11 +25,46 @@ while [ $# -gt 0 ]; do
   esac
 done
 after="$(awk -F, -v job="$job_id" 'NR > 1 && $1 == job { print $2 }' "$config/job-order.csv" 2>/dev/null)"
-if [ "$mode" != background ] || [ "$restored" = true ] || [ -z "$after" ]; then
+if [ "$mode" != background ] || [ "$restored" = true ]; then
   exec "$standard" "${args[@]}"
 fi
 
 runs="$RELAY_GATE_ARTIFACT_ROOT/facade"
+if [ "$(settings ORDER_BY)" = observed ]; then
+  production=blue
+  [ "$role" = green ] || production=green
+  began="$runs/$run_id/$production/started-at.txt"
+  oldest="$(date -d '24 hours ago' +%Y%m%dT%H%M%S)"
+  # 待つ相手は最初に決める。始まりより新しくない終わりを「先に終わっていた」とする
+  pending=()
+  for candidate in "$runs"/*/"$production"/exitcode.txt; do
+    candidate_run="${candidate#"$runs/"}" && candidate_run="${candidate_run%%/*}"
+    [[ "$candidate_run" != "$run_id" && ! "$candidate_run" < "$oldest" ]] || continue
+    [ "$candidate" -nt "$began" ] || pending+=("$candidate_run")
+  done
+  observed_deadline=$((SECONDS + ${limit:-3600}))
+  report=""
+  for candidate_run in ${pending[@]+"${pending[@]}"}; do
+    back="$runs/$candidate_run/$role"
+    # 本番の直後は、検証側のディレクトリがまだ無いことがある。少し待っても無ければ、検証側の無い実行とみなす
+    grace=$((SECONDS + 5))
+    while [ ! -d "$back" ] && [ "$SECONDS" -lt "$grace" ] && [ -z "$(find "$runs/$candidate_run/$production/exitcode.txt" -mmin +1)" ]; do sleep 0.2; done
+    [ -d "$back" ] || continue
+    state=timeout
+    while :; do
+      if [ -e "$back/exitcode.txt" ]; then state="exit_code=$(cat "$back/exitcode.txt")" && break; fi
+      if [ -e "$back/aborted.txt" ]; then state=aborted && break; fi
+      if [ -e "$back/skipped.txt" ]; then state=skipped && break; fi
+      [ "$SECONDS" -lt "$observed_deadline" ] || break
+      sleep 0.2
+    done
+    report+="run_id=$candidate_run $state"$'\n'
+  done
+  mkdir -p "$runs/$run_id/$role"
+  printf '%s' "$report" >"$runs/$run_id/$role/predecessors.txt"
+fi
+[ -n "$after" ] || exec "$standard" "${args[@]}"
+
 params=""
 for value in "$@"; do params+="${params:+, }\"$value\""; done
 # 直前の実行: 前のジョブで、引数が同じで、自分より後に始まっていない、いちばん新しい run

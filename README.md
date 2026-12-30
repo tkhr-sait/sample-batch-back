@@ -62,3 +62,13 @@ relay-gate/setup.sh podman && relay-gate/verify-order.sh podman   # host でも�
 ```
 
 限界: 待っている間の中止と見回りには対応していません。前のジョブは 1 つだけ書けます。
+
+### 順番の定義を書かない形
+
+`job-order.env` に `ORDER_BY=observed` を書くと、本番の実績から順番を決めます。本番が先に終わっていた実行すべての back を待ち、本番で同時に動いていたものは待ちません。前の back が失敗していても動かし、待った相手と結果を `<role>/predecessors.txt` に残します。`job-order.csv` に書いたジョブは、これまでどおり前の back の失敗で止めます。
+
+```sh
+relay-gate/setup.sh podman && relay-gate/verify-observed.sh podman   # host でも動く
+```
+
+限界: たまたま前後しただけの無関係なジョブも待ちます。relay-gate を通らないジョブは待てません。
