@@ -106,3 +106,7 @@ relay-gate/setup.sh podman && relay-gate/verify-mapping.sh podman   # host、ssh
 | 対応する処理が無いジョブを、ジョブマップに書かない | (勧めない) | back が設定エラーで終わり、見回りが毎回知らせる。何もしないスクリプトを割り当てる |
 
 比べる時点で fore と back の出力がそろうように割り当てます。back が先のジョブでまとめて出力しても、relay-gate は back を本番の実績と同じ順番で動かすので、後のジョブの比較までに出力がそろいます。
+
+## ライセンス
+
+MIT License([LICENSE](LICENSE))
