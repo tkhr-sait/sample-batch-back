@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sample-batch 検証のコマ送り再生</title>
+<meta name="claude:search" content="sample-batch を relay-gate で実際に動かした検証結果を、コマ送りで再生するページ。各コマで、実行したコマンド、呼び出し元(ジョブスケジューラや運用者)に返った標準出力・標準エラー・終了コード、その時点の実行の記録・異常の一覧・新旧の出力ファイルを見られる。左に場面ごとのコマの一覧、中央に操作と結果、右にその時点の状況が並ぶ。検証ログのプレイヤー、ステップ再生ビューア。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans+JP:wght@400;600;700&display=swap">
+<style>
+/* 配置: 上に再生の操作、左にコマの一覧、中央に操作と呼び出し元への結果、右にその時点の状況 */
+:root{
+  --bg:#F3F4F1; --surface:#FFFFFF; --sunk:#E9EBE6; --ink:#1A2330; --soft:#566173; --line:#D3D7D0;
+  --accent:#2B5FA8; --accent-ink:#FFFFFF;
+  --fore:#2B5FA8; --fore-bg:#E3ECF8; --back:#19704A; --back-bg:#E0F0E7;
+  --ok:#19704A; --ok-bg:#E0F0E7; --bad:#B23A1E; --bad-bg:#FBE6DF; --warn:#8A5A00; --warn-bg:#FBEFCF;
+  --term:#131C2B; --term-ink:#E3E9F2; --term-soft:#93A0B5; --term-err:#F0C25A; --term-cmd:#8FC1FF;
+  --changed:#C9820A;
+  --display:'IBM Plex Sans JP','Hiragino Sans','Yu Gothic UI','Meiryo',sans-serif;
+  --body:'IBM Plex Sans JP','Hiragino Sans','Yu Gothic UI','Meiryo',sans-serif;
+  --mono:'IBM Plex Mono','IBM Plex Sans JP','SFMono-Regular',Consolas,'MS Gothic',monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --bg:#11161E; --surface:#1A212C; --sunk:#232C39; --ink:#E6EBF2; --soft:#9AA6B8; --line:#344052;
+    --accent:#7FB0F0; --accent-ink:#0E1420;
+    --fore:#8DB8F2; --fore-bg:#1E2F49; --back:#7FD0A6; --back-bg:#173326;
+    --ok:#7FD0A6; --ok-bg:#173326; --bad:#F29C85; --bad-bg:#44211A; --warn:#EBC463; --warn-bg:#3D3013;
+    --term:#0B1019; --term-ink:#E3E9F2; --term-soft:#8794AA; --term-err:#F0C25A; --term-cmd:#8FC1FF;
+    --changed:#EBB04A;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#11161E; --surface:#1A212C; --sunk:#232C39; --ink:#E6EBF2; --soft:#9AA6B8; --line:#344052;
+  --accent:#7FB0F0; --accent-ink:#0E1420;
+  --fore:#8DB8F2; --fore-bg:#1E2F49; --back:#7FD0A6; --back-bg:#173326;
+  --ok:#7FD0A6; --ok-bg:#173326; --bad:#F29C85; --bad-bg:#44211A; --warn:#EBC463; --warn-bg:#3D3013;
+  --term:#0B1019; --term-ink:#E3E9F2; --term-soft:#8794AA; --term-err:#F0C25A; --term-cmd:#8FC1FF;
+  --changed:#EBB04A;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.6;display:flex;flex-direction:column}
+button,select,input{font:inherit;color:inherit}
+h1,h2,h3,p{margin:0}
+h1{font-family:var(--display);font-size:20px;font-weight:700;text-wrap:balance}
+h2{font-size:13px;font-weight:700;color:var(--soft);letter-spacing:.04em}
+h3{font-size:22px;font-weight:700;line-height:1.35;text-wrap:balance}
+.mono{font-family:var(--mono)}
+.num{font-variant-numeric:tabular-nums}
+
+header{background:var(--surface);border-bottom:1px solid var(--line);padding:6px 20px;display:flex;flex-direction:column;gap:6px;position:sticky;top:0;z-index:5}
+.bar{display:flex;gap:6px 10px;align-items:center;flex-wrap:wrap}
+.bar h1{font-size:15px;white-space:nowrap;margin-right:6px}
+.transport{display:flex;gap:6px;align-items:center}
+.btn{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:2px 10px;cursor:pointer;font-weight:600;min-height:32px;white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);min-width:78px}
+.btn:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--changed);outline-offset:2px}
+#pos{font-family:var(--mono);font-size:13px;min-width:62px;text-align:center;white-space:nowrap}
+#seek{flex:1 1 160px;min-width:120px;accent-color:var(--accent);height:24px;margin:0}
+select{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:2px 6px;min-height:32px}
+.scenes{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -20px;padding:0 20px 2px}
+.scenes::-webkit-scrollbar{display:none}
+.scene{background:var(--sunk);border:1px solid transparent;border-radius:999px;padding:1px 11px;cursor:pointer;font-size:12.5px;white-space:nowrap;flex:none}
+.scene[aria-current="true"]{background:var(--accent);color:var(--accent-ink);font-weight:700}
+.scene:hover{border-color:var(--accent)}
+
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);grid-template-rows:auto minmax(0,1fr);gap:14px;padding:14px 20px}
+#viz{grid-column:1 / span 2;display:grid;grid-template-columns:minmax(0,620px) minmax(0,1fr);gap:18px;overflow:visible;padding:12px 16px}
+#viz h2{margin-bottom:4px}
+#dia svg{display:block;width:100%;height:auto}
+.nd rect{fill:var(--sunk);stroke:var(--line);stroke-width:1.5}
+.nd text{fill:var(--ink);font-size:12.5px;font-family:var(--body)}
+.nd .nm{font-weight:700}
+.nd .stt{font-size:11px;fill:var(--soft)}
+.nd.fg rect{fill:var(--fore-bg);stroke:var(--fore)}
+.nd.bgd rect{fill:var(--back-bg);stroke:var(--back)}
+.nd.off rect{stroke-dasharray:4 3;fill:none}
+.nd.off text{fill:var(--soft)}
+.nd.act rect{fill:var(--accent);stroke:var(--accent)}
+.nd.act text,.nd.act .stt{fill:var(--accent-ink)}
+.nd.tgt rect{stroke:var(--changed);stroke-width:3}
+.nd.busy rect{stroke:var(--warn);stroke-width:3;fill:var(--warn-bg)}
+.nd.busy .stt{fill:var(--warn);font-weight:700}
+.nd.ng rect{stroke:var(--bad);fill:var(--bad-bg)}
+.nd.ng .stt{fill:var(--bad);font-weight:700}
+.nd.good .stt{fill:var(--ok);font-weight:700}
+.ed{fill:none;stroke:var(--line);stroke-width:1.5}
+.ed.on{stroke:var(--accent);stroke-width:3}
+.ed.dash{stroke-dasharray:5 4}
+.ed.hide{opacity:.25}
+.edl{font-size:10.5px;fill:var(--soft);font-family:var(--body)}
+@media (prefers-reduced-motion:no-preference){.nd.busy rect{animation:pulse 1.1s ease-in-out infinite alternate}}
+@keyframes pulse{from{stroke-opacity:1}to{stroke-opacity:.35}}
+#gr{min-width:0;display:flex;flex-direction:column}
+.gwrap{overflow:auto;max-height:268px;position:relative}
+.g{display:grid;gap:2px;align-items:center;font-size:11.5px;min-width:max-content}
+.g .rl{white-space:nowrap;padding-right:8px;color:var(--soft);position:sticky;left:0;background:var(--surface);z-index:1}
+.g .rl b{color:var(--ink)}
+.g .c{height:19px;min-width:19px;border-radius:3px;display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:11px;font-weight:600;cursor:pointer;border:0;padding:0;background:transparent;color:var(--ink)}
+.g .c.hd{color:var(--soft);font-weight:400;font-size:10px}
+.g .c.cur{outline:2px solid var(--accent);outline-offset:-1px}
+.g .c.hd.cur{background:var(--accent);color:var(--accent-ink);outline:0}
+.g .c.s-ok{background:var(--ok-bg);color:var(--ok)}
+.g .c.s-bad{background:var(--bad-bg);color:var(--bad)}
+.g .c.s-run{background:var(--warn-bg);color:var(--warn)}
+.g .c.s-none{background:var(--sunk);color:var(--soft)}
+.g .sep{grid-column:1 / -1;height:5px}
+.lg{display:flex;gap:4px 12px;flex-wrap:wrap;font-size:11.5px;color:var(--soft);margin-top:6px}
+.lg span b{display:inline-block;min-width:17px;text-align:center;border-radius:3px;font-family:var(--mono);margin-right:3px}
+#tip{position:fixed;z-index:9;pointer-events:none;background:var(--ink);color:var(--surface);border-radius:6px;padding:5px 9px;font-size:12px;max-width:320px;display:none;line-height:1.45}
+.pane{background:var(--surface);border:1px solid var(--line);border-radius:12px;min-height:0;overflow:auto;padding:16px}
+.grp{font-size:12px;font-weight:700;color:var(--soft);padding:10px 8px 4px}
+#list{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;margin:0 -20px;padding:0 20px 2px}
+#list::-webkit-scrollbar{display:none}
+.item{display:flex;gap:5px;align-items:baseline;flex:none;background:none;border:1px solid var(--line);border-radius:6px;padding:0 8px;cursor:pointer;font-size:12px;line-height:1.75;white-space:nowrap}
+.item:hover{border-color:var(--accent)}
+.item[aria-current="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
+.item .n{font-family:var(--mono);font-size:10.5px;opacity:.7}
+.item .t{max-width:13em;overflow:hidden;text-overflow:ellipsis}
+.item[aria-current="true"] .t{max-width:none}
+.item .rc{font-family:var(--mono);font-size:10.5px;font-weight:600}
+.item .rc.bad{color:var(--bad)}
+.item[aria-current="true"] .rc.bad{color:inherit}
+
+.who{display:inline-block;border-radius:6px;padding:1px 10px;font-size:13px;font-weight:700}
+.who.sched{background:var(--fore-bg);color:var(--fore)}
+.who.ops{background:var(--back-bg);color:var(--back)}
+.who.look{background:var(--sunk);color:var(--ink)}
+.who.env{background:var(--warn-bg);color:var(--warn)}
+.who.wait,.who.start{background:var(--sunk);color:var(--soft)}
+.meta{display:flex;gap:10px;align-items:center;flex-wrap:wrap;color:var(--soft);font-size:13px;margin-bottom:8px}
+.note{margin:12px 0 4px;padding:10px 14px;border-left:4px solid var(--accent);background:var(--sunk);border-radius:0 8px 8px 0;max-width:68ch}
+.block{margin-top:18px}
+.block h2{margin-bottom:6px}
+.term{background:var(--term);color:var(--term-ink);border-radius:10px;padding:12px 14px;font-family:var(--mono);font-size:13.5px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:auto}
+.term .cmd{color:var(--term-cmd);font-weight:600}
+.term .err{color:var(--term-err)}
+.term .none{color:var(--term-soft)}
+.term .cols{white-space:pre;display:block}
+.term .add{color:#9BE3B8}
+.term .del{color:#FFB199}
+.ret{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.ret .lab{font-size:12px;font-weight:700;color:var(--soft);margin-bottom:3px}
+.rcrow{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.pill{display:inline-flex;gap:8px;align-items:baseline;border-radius:999px;padding:4px 16px;font-weight:700}
+.pill.ok{background:var(--ok-bg);color:var(--ok)}
+.pill.bad{background:var(--bad-bg);color:var(--bad)}
+.pill .v{font-family:var(--mono);font-size:22px}
+.empty{color:var(--soft);font-size:14px}
+
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border-radius:6px;padding:2px 10px;font-size:13px;background:var(--sunk);border:1px solid transparent}
+.chip b{font-weight:700}
+.chip.fore{background:var(--fore-bg);color:var(--fore)}
+.chip.back{background:var(--back-bg);color:var(--back)}
+.chip.bad{background:var(--bad-bg);color:var(--bad)}
+.chip.changed,.changed{border-color:var(--changed) !important;box-shadow:inset 0 0 0 1px var(--changed)}
+.sec{margin-top:16px}
+.sec:first-child{margin-top:0}
+.sec > h2{display:flex;gap:8px;align-items:baseline;margin-bottom:6px}
+.sec > h2 span{font-weight:400;letter-spacing:0}
+.tw{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th{text-align:left;font-weight:700;color:var(--soft);font-size:12px;padding:4px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:4px 8px;border-bottom:1px solid var(--line);vertical-align:top;white-space:nowrap}
+td.wrap{white-space:normal;overflow-wrap:anywhere}
+td .job{font-weight:700}
+td .rid{font-family:var(--mono);font-size:11.5px;color:var(--soft)}
+.st{display:inline-block;border-radius:5px;padding:0 8px;font-size:12.5px;font-weight:600;border:1px solid transparent}
+.st.ok{background:var(--ok-bg);color:var(--ok)}
+.st.bad{background:var(--bad-bg);color:var(--bad)}
+.st.run{background:var(--warn-bg);color:var(--warn)}
+.st.off{color:var(--soft)}
+.more{margin-top:6px;font-size:13px;background:none;border:0;color:var(--accent);cursor:pointer;padding:2px 0;text-decoration:underline}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px}
+.tab{background:var(--sunk);border:1px solid transparent;border-radius:6px;padding:2px 10px;cursor:pointer;font-size:13px}
+.tab[aria-selected="true"]{background:var(--ink);color:var(--surface);font-weight:700}
+.files{display:flex;flex-direction:column;gap:2px;margin-bottom:8px}
+.file{display:flex;gap:8px;align-items:center;background:none;border:0;border-radius:6px;padding:3px 8px;cursor:pointer;text-align:left;font-size:13px}
+.file:hover{background:var(--sunk)}
+.file[aria-selected="true"]{background:var(--sunk);font-weight:700}
+.file .p{font-family:var(--mono);flex:1;overflow-wrap:anywhere}
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.cmp .side{min-width:0}
+.cmp .cap{font-size:12px;font-weight:700;margin-bottom:3px}
+.cmp .cap.fore{color:var(--fore)}
+.cmp .cap.back{color:var(--back)}
+.src{background:var(--sunk);border-radius:8px;padding:8px 10px;font-family:var(--mono);font-size:12.5px;line-height:1.5;white-space:pre;overflow-x:auto;min-height:40px}
+.src .d{background:var(--bad-bg);color:var(--bad);display:inline-block;min-width:100%}
+.legend{font-size:12px;color:var(--soft);margin-top:6px}
+footer{padding:0 20px 12px;color:var(--soft);font-size:12px}
+@media (max-width:1100px){
+  html,body{height:auto}
+  body{display:block}
+  header{padding:5px 12px}
+  .scenes,#list{margin:0 -12px;padding:0 12px 2px}
+  main{padding:10px 12px}
+  main{display:flex;flex-direction:column}
+  #viz{display:flex;flex-direction:column}
+  .pane{overflow:visible}
+  .cmp{grid-template-columns:1fr}
+}
+@media (max-width:520px){
+  .bar h1{display:none}
+  .item .t,.item[aria-current="true"] .t{max-width:7.5em}
+  .transport{flex:1;justify-content:space-between}
+  #seek{flex-basis:100%}
+}
+@media (prefers-reduced-motion:no-preference){
+  .item,.scene,.btn{transition:background-color .12s,border-color .12s}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>sample-batch 検証のコマ送り再生</h1>
+    <div class="transport">
+      <button class="btn" id="first" type="button" aria-label="最初のコマへ" title="最初のコマへ">⏮</button>
+      <button class="btn" id="prev" type="button" aria-label="前のコマ">◀ 前</button>
+      <button class="btn primary" id="play" type="button">▶ 再生</button>
+      <button class="btn" id="next" type="button" aria-label="次のコマ">次 ▶</button>
+      <span id="pos" class="num" aria-live="polite"></span>
+      <select id="speed" aria-label="再生の速さ(1 コマの秒数)" title="再生の速さ">
+        <option value="3500">3.5 秒</option>
+        <option value="2000" selected>2 秒</option>
+        <option value="900">0.9 秒</option>
+      </select>
+    </div>
+    <input id="seek" type="range" min="0" value="0" step="1" aria-label="コマの位置">
+  </div>
+  <div class="scenes" id="scenes" role="tablist" aria-label="場面"></div>
+  <nav id="list" aria-label="この場面のコマの一覧"></nav>
+</header>
+<main>
+  <section class="pane" id="viz" aria-label="構成図とグラフ">
+    <div id="dia"></div>
+    <div id="gr"></div>
+  </section>
+  <section class="pane" id="act" aria-label="操作と、呼び出し元に返ったもの"></section>
+  <section class="pane" id="state" aria-label="この時点の状況"></section>
+</main>
+<footer id="foot"></footer>
+<div id="tip" role="tooltip"></div>
+<script id="data" type="application/json">/*DATA*/</script>
+<script>
+const D = JSON.parse(document.getElementById('data').textContent);
+const F = D.frames, POOL = D.pool, SCENES = D.scenes;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const WHO = {sched:'ジョブスケジューラ', ops:'運用者', look:'運用者(記録を直接見る)', env:'環境の操作', wait:'待ち', start:'ジョブスケジューラ'};
+const SHORT = {sched:'ジョブ', ops:'運用', look:'記録', env:'環境', wait:'待ち', start:'ジョブ'};
+let cur = 0, timer = null, showAllRuns = false, tab = 'out', selFile = null;
+
+const files = i => { const o = {}; for (const [k, v] of Object.entries(F[i].snap.files)) o[k] = POOL[v]; return o; };
+
+// waiting: 検証側で、同じ実行の本番がすでに動いたのに、まだ始まっていないとき
+function slotLabel(v, waiting){
+  if (v == null) return waiting ? '<span class="st run">開始待ち</span>' : '<span class="st off">動かさない</span>';
+  if (v === 'running') return '<span class="st run">実行中</span>';
+  if (v === 'aborted') return '<span class="st bad">中止</span>';
+  const c = v.replace('exit ', '');
+  return `<span class="st ${c === '0' ? 'ok' : 'bad'}">終了コード ${esc(c)}</span>`;
+}
+function rapidLabel(v, db){
+  if (db === 'down') return '<span class="st off">(管理 DB 停止中)</span>';
+  if (v == null) return '<span class="st off">依頼なし</span>';
+  const m = {REQUESTED:['run','依頼済み'], CLAIMED:['run','着手'], RUNNING:['run','比較中'], SUCCEEDED:['ok','一致'], FAILED:['bad','差分あり'], ABORTED:['bad','中止']}[v] || ['off', v];
+  return `<span class="st ${m[0]}">${m[1]} <span class="mono">${esc(v)}</span></span>`;
+}
+function modeChip(name, cls, mode, changed){
+  const m = {foreground:'本番(結果を返す)', background:'検証側(裏で動く)', off:'動かさない'}[mode] || mode;
+  return `<span class="chip ${mode === 'off' ? '' : cls} ${changed ? 'changed' : ''}"><b>${name}</b> ${m}</span>`;
+}
+function parseAnomalies(text){
+  const lines = text.split('\n').filter(Boolean);
+  const head = lines.findIndex(l => l.startsWith('kind\t'));
+  if (head < 0) return {patrol: '', rows: []};
+  const cols = lines[head].split('\t');
+  return {patrol: (lines[0].match(/last_patrol_at=(.*)/) || [,''])[1],
+    rows: lines.slice(head + 1).map(l => Object.fromEntries(l.split('\t').map((v, i) => [cols[i], v])))};
+}
+function fileStatus(a, b){
+  if (a == null) return ['back だけにある', 'bad'];
+  if (b == null) return ['fore だけにある', 'run'];
+  return a === b ? ['一致', 'ok'] : ['差分あり', 'bad'];
+}
+function srcHtml(text, other){
+  if (text == null) return '<span style="color:var(--soft)">(ファイルなし)</span>';
+  const a = text.replace(/\r/g, '').split('\n'), b = other == null ? null : other.replace(/\r/g, '').split('\n');
+  if (a[a.length - 1] === '') a.pop();
+  return a.map((l, i) => (b && b[i] !== l) ? `<span class="d">${esc(l) || ' '}</span>` : esc(l)).join('\n');
+}
+
+function renderAct(){
+  const f = F[cur], sc = SCENES[f.scene];
+  let h = `<div class="meta"><span>場面 ${f.scene} ${esc(sc)}</span><span class="who ${f.who}">${WHO[f.who]}</span>${f.at ? `<span class="mono">${esc(f.at)} JST</span>` : ''}</div>`;
+  h += `<h3>${esc(f.title)}</h3>`;
+  if (f.note) h += `<p class="note">${esc(f.note)}</p>`;
+  if (f.cmd){
+    const lab = f.who === 'look' ? '読んだファイル' : f.who === 'env' ? '行った操作' : (f.who === 'sched' || f.who === 'start') ? 'ジョブスケジューラが実行したコマンド(入力)' : '実行したコマンド(入力)';
+    h += `<div class="block"><h2>${lab}</h2><div class="term"><span class="cmd">${f.who === 'env' ? '' : '$ '}${esc(f.cmd)}</span></div></div>`;
+  }
+  if (f.exit !== ''){
+    const caller = f.who === 'sched' ? 'ジョブスケジューラ' : '運用者';
+    const ok = f.exit === '0';
+    h += `<div class="block"><h2>${caller}に返ったもの(出力)</h2><div class="ret">
+      <div><div class="lab">終了コード</div><div class="rcrow"><span class="pill ${ok ? 'ok' : 'bad'}"><span class="v">${esc(f.exit)}</span>${ok ? '正常終了' : '0 以外'}</span>${f.sec ? `<span class="empty">所要 ${esc(f.sec)} 秒</span>` : ''}</div></div>
+      <div><div class="lab">標準出力</div><div class="term">${f.stdout ? colorize(f.stdout) : '<span class="none">(出力なし)</span>'}</div></div>
+      <div><div class="lab">標準エラー</div><div class="term">${f.stderr ? `<span class="err">${esc(f.stderr)}</span>` : '<span class="none">(出力なし)</span>'}</div></div>
+    </div></div>`;
+  } else if (f.who === 'start'){
+    h += `<div class="block"><p class="empty">このコマンドはまだ終わっていません。呼び出し元には、まだ何も返っていません。</p></div>`;
+  } else {
+    h += `<div class="block"><p class="empty">このコマでは、コマンドの結果はありません。右の「この時点の状況」を見てください。</p></div>`;
+  }
+  $('act').innerHTML = h;
+  $('act').scrollTop = 0;
+}
+// diff の行に色を付ける(行頭の + と -。色のほかに記号でも区別できる)
+function colorize(text){
+  if (text.includes('\t')) return `<span class="cols">${esc(alignTabs(text))}</span>`;
+  if (!/^(---|\+\+\+|@@) /m.test(text)) return esc(text);
+  return text.split('\n').map(l => /^\+(?!\+\+ )/.test(l) ? `<span class="add">${esc(l)}</span>` : /^-(?!-- )/.test(l) ? `<span class="del">${esc(l)}</span>` : esc(l)).join('\n');
+}
+
+// タブ区切りの出力を、列の幅をそろえて表示する(内容は変えない)
+function alignTabs(text){
+  const rows = text.split('\n').map(l => l.split('\t')), w = [];
+  rows.forEach(r => { if (r.length > 1) r.forEach((c, i) => w[i] = Math.max(w[i] || 0, c.length)); });
+  return rows.map(r => r.length > 1 ? r.map((c, i) => i < r.length - 1 ? c.padEnd(w[i] + 2) : c).join('') : r[0]).join('\n');
+}
+
+function renderState(){
+  const s = F[cur].snap, p = cur > 0 ? F[cur - 1].snap : null;
+  const ch = k => p && JSON.stringify(p[k]) !== JSON.stringify(s[k]);
+  let h = '';
+  h += `<div class="sec"><h2>設定と環境</h2><div class="chips">
+    ${modeChip('fore(blue)', 'fore', s.flags.BLUE_MODE, p && p.flags.BLUE_MODE !== s.flags.BLUE_MODE)}
+    ${modeChip('back(green)', 'back', s.flags.GREEN_MODE, p && p.flags.GREEN_MODE !== s.flags.GREEN_MODE)}
+    <span class="chip ${p && p.flags.RAPID_CROSSCHECK_MODE !== s.flags.RAPID_CROSSCHECK_MODE ? 'changed' : ''}"><b>速報比較</b> ${s.flags.RAPID_CROSSCHECK_MODE === 'off' ? 'しない' : 'する'}</span>
+    <span class="chip ${ch('back_version') ? 'changed' : ''} ${s.back_version === 'v1.0.0' ? 'bad' : ''}"><b>back の版</b> ${esc(s.back_version)}${s.back_version === 'v1.0.0' ? '(丸めに誤り)' : ''}</span>
+    <span class="chip ${ch('db') ? 'changed' : ''} ${s.db === 'down' ? 'bad' : ''}"><b>管理 DB</b> ${s.db === 'up' ? '稼働中' : '停止中'}</span>
+  </div></div>`;
+
+  h += `<div class="sec"><h2>動いている業務処理</h2>${s.procs.length ? `<div class="chips">${s.procs.map(x => `<span class="chip mono ${x.startsWith('fore') ? 'fore' : 'back'}">${esc(x)}</span>`).join('')}</div>` : '<p class="empty">なし</p>'}</div>`;
+
+  const prevRuns = Object.fromEntries((p ? p.runs : []).map(r => [r.id, r]));
+  const runs = [...s.runs].reverse();
+  const shown = showAllRuns ? runs : runs.slice(0, 4);
+  h += `<div class="sec"><h2>実行の記録 <span>新しい順。全 ${runs.length} 件</span></h2>`;
+  if (!runs.length) h += '<p class="empty">まだありません</p>';
+  else {
+    h += `<div class="tw"><table><thead><tr><th>実行(run_id)</th><th>fore(blue)</th><th>back(green)</th><th>速報比較</th></tr></thead><tbody>`;
+    for (const r of shown){
+      const md = r.modes || {}, q = prevRuns[r.id], m = r.id.match(/^(\d{8}T\d{6})-(.+)-([0-9a-f]{8})$/);
+      const c = k => (p && (!q || q[k] !== r[k])) ? 'changed' : '';
+      h += `<tr><td class="${p && !q ? 'changed' : ''}"><span class="job">${esc(m ? m[2] : r.id)}</span><br><span class="rid">${esc(r.id)}</span></td>
+        <td class="${c('blue')}">${slotLabel(r.blue, md.blue === 'background' && md.green === 'foreground' && r.green != null)}</td><td class="${c('green')}">${slotLabel(r.green, md.green === 'background' && md.blue === 'foreground' && r.blue != null)}</td><td class="${c('rapid')}">${rapidLabel(r.rapid, s.db)}</td></tr>`;
+    }
+    h += `</tbody></table></div>`;
+    if (runs.length > 4) h += `<button class="more" id="more" type="button">${showAllRuns ? '新しい 4 件だけにする' : `残りの ${runs.length - 4} 件も見る`}</button>`;
+  }
+  h += `</div>`;
+
+  h += `<div class="sec"><h2>確報比較(最新)</h2>${s.db === 'down' ? '<p class="empty">管理 DB が停止中のため見えません</p>' : s.final ? `<span class="st ${s.final.status === 'SUCCEEDED' ? 'ok' : s.final.status === 'FAILED' ? 'bad' : 'run'} ${ch('final') ? 'changed' : ''}">${s.final.status === 'SUCCEEDED' ? '一致' : s.final.status === 'FAILED' ? '差分あり' : '実行中'} <span class="mono">${esc(s.final.status)}</span>${s.final.exit !== '' ? ` 終了コード ${esc(s.final.exit)}` : ''}</span> <span class="empty mono">${esc(s.final.at)} に依頼</span>` : '<p class="empty">まだ動かしていません</p>'}</div>`;
+
+  const an = parseAnomalies(s.anomalies), pan = p ? parseAnomalies(p.anomalies) : {rows: []};
+  const had = new Set(pan.rows.map(r => r.run_id + r.kind));
+  h += `<div class="sec"><h2>片付いていない異常 <span>list-anomalies.sh の内容。${an.rows.length} 件${an.patrol ? `、最後の見回り ${esc(an.patrol.slice(11))}` : ''}</span></h2>`;
+  if (!an.rows.length) h += '<p class="empty">なし</p>';
+  else {
+    h += `<div class="tw"><table><thead><tr><th>kind</th><th>level</th><th>job_id</th><th>role</th><th>process</th><th>exit_code</th><th>rerun</th><th>next</th></tr></thead><tbody>`;
+    for (const r of an.rows)
+      h += `<tr class="${p && !had.has(r.run_id + r.kind) ? 'changed' : ''}"><td><span class="st ${r.level === 'error' ? 'bad' : 'run'}">${esc(r.kind)}</span></td><td>${esc(r.level)}</td><td title="${esc(r.run_id)}">${esc(r.job_id)}</td><td>${esc(r.role)}</td><td>${esc(r.process)}</td><td class="mono">${esc(r.exit_code)}</td><td>${esc(r.rerun)}</td><td class="mono wrap">${esc(r.next)}</td></tr>`;
+    h += `</tbody></table></div>`;
+  }
+  h += `</div>`;
+
+  h += `<div class="sec"><h2>データ</h2><div class="tabs" role="tablist">
+    ${[['out','新旧の出力'],['in','入力'],['conf','設定ファイル']].map(([k, n]) => `<button class="tab" role="tab" type="button" data-tab="${k}" aria-selected="${tab === k}">${n}</button>`).join('')}</div>`;
+  if (tab === 'out') h += renderOutputs();
+  else if (tab === 'in') h += [['20261228/orders.csv(受注。SALES010 の入力)', D.inputs.orders], ['master/products.csv', D.inputs.products], ['master/stores.csv', D.inputs.stores]].map(([n, t]) => `<div class="cap mono" style="font-size:12px;font-weight:700;margin:6px 0 3px">${esc(n)}</div><div class="src">${esc(t)}</div>`).join('') + '<p class="legend">入力は全コマで同じです。fore と back は同じ入力を読みます。</p>';
+  else h += [['feature-flag.env(はじめの状態)', D.inputs.flag], ['blue-job-map.csv(fore)', D.inputs.blue], ['green-job-map.csv(back)', D.inputs.green]].map(([n, t]) => `<div class="cap mono" style="font-size:12px;font-weight:700;margin:6px 0 3px">${esc(n)}</div><div class="src">${esc(t)}</div>`).join('');
+  h += `</div>`;
+  $('state').innerHTML = h;
+  const more = $('more');
+  if (more) more.onclick = () => { showAllRuns = !showAllRuns; renderState(); };
+  $('state').querySelectorAll('.tab').forEach(b => b.onclick = () => { tab = b.dataset.tab; renderState(); });
+  $('state').querySelectorAll('.file').forEach(b => b.onclick = () => { selFile = b.dataset.f; renderState(); });
+}
+function renderOutputs(){
+  const now = files(cur), before = cur > 0 ? files(cur - 1) : {};
+  const names = [...new Set(Object.keys(now).map(k => k.replace(/^(fore|back)\//, '')))].sort();
+  if (!names.length) return '<p class="empty">出力ファイルはまだありません</p>';
+  const stat = n => fileStatus(now['fore/' + n], now['back/' + n]);
+  const changed = n => cur > 0 && (now['fore/' + n] !== before['fore/' + n] || now['back/' + n] !== before['back/' + n]);
+  let pick = selFile && names.includes(selFile) ? selFile : null;
+  const auto = names.find(n => changed(n) && stat(n)[1] !== 'ok') || names.find(changed) || names.find(n => stat(n)[1] !== 'ok');
+  if (auto && (!pick || changed(auto))) pick = auto;
+  if (!pick) pick = names[0];
+  let h = '<div class="files">';
+  for (const n of names){
+    const [t, c] = stat(n);
+    h += `<button class="file ${changed(n) ? 'changed' : ''}" type="button" data-f="${esc(n)}" aria-selected="${n === pick}"><span class="p">${esc(n)}</span><span class="st ${c}">${t}</span></button>`;
+  }
+  h += '</div>';
+  const a = now['fore/' + pick], b = now['back/' + pick];
+  h += `<div class="cmp"><div class="side"><div class="cap fore">fore の出力 data/fore/${esc(pick)}</div><div class="src">${srcHtml(a, b)}</div></div>
+    <div class="side"><div class="cap back">back の出力 data/back/${esc(pick)}</div><div class="src">${srcHtml(b, a)}</div></div></div>
+    <p class="legend">色の付いた行は、新旧で違う行です。枠の付いた項目は、前のコマから変わったところです。帳票(report_*.txt)は CP932 を読める文字に直して表示しています。</p>`;
+  return h;
+}
+
+// ---- 構成図: このコマで誰が何を呼び、どこが動いているか
+const NODES = {
+  sched:{x:10,y:28,w:140,h:56,name:'ジョブスケジューラ'}, gate:{x:190,y:28,w:120,h:56,name:'relay-gate.sh'},
+  fore:{x:350,y:8,w:165,h:50,name:'fore(blue)'}, back:{x:350,y:68,w:165,h:50,name:'back(green)'},
+  rapid:{x:550,y:36,w:142,h:56,name:'速報比較'}, final:{x:550,y:142,w:142,h:56,name:'確報比較'},
+  patrol:{x:190,y:142,w:120,h:56,name:'見回り'}, db:{x:350,y:142,w:165,h:56,name:'管理 DB'},
+  ops:{x:10,y:222,w:140,h:56,name:'運用者'}, cmd:{x:190,y:222,w:325,h:56,name:'運用コマンド'}
+};
+const EDGES = {
+  'sched-gate':'M150,56 H190', 'gate-fore':'M310,46 H330 V33 H350', 'gate-back':'M310,66 H330 V93 H350',
+  'fore-rapid':'M515,33 H532 V56 H550', 'back-rapid':'M515,93 H532 V72 H550',
+  'sched-patrol':'M50,84 V170 H190', 'sched-final':'M110,84 V130 H621 V142', 'ops-cmd':'M150,250 H190'
+};
+function lastSlot(s, role){ for (let i = s.runs.length - 1; i >= 0; i--) if (s.runs[i][role] != null) return s.runs[i][role]; return null; }
+function renderDiagram(){
+  const f = F[cur], s = f.snap, cmd = f.cmd || '';
+  const cls = {}, st = {}, on = new Set(), add = (k, c) => cls[k] = (cls[k] || '') + ' ' + c;
+  const modeTxt = {foreground:'本番', background:'検証側', off:'動かさない'};
+  for (const [k, role, flag] of [['fore','blue','BLUE_MODE'], ['back','green','GREEN_MODE']]){
+    const m = s.flags[flag], running = s.procs.some(p => p.startsWith(k)) || s.runs.some(r => r[role] === 'running'), last = lastSlot(s, role);
+    add(k, m === 'off' ? 'off' : k === 'fore' ? 'fg' : 'bgd');
+    let t = modeTxt[m] || m;
+    if (running){ add(k, 'busy'); t += '・実行中'; }
+    else if (m !== 'off' && last) t += last === 'aborted' ? '・前回は中止' : '・前回は終了コード ' + last.replace('exit ', '');
+    st[k] = t;
+  }
+  const lr = [...s.runs].reverse().find(r => r.rapid != null);
+  if (s.flags.RAPID_CROSSCHECK_MODE === 'off'){ add('rapid', 'off'); st.rapid = 'しない'; }
+  else if (s.db === 'down'){ st.rapid = '見えない(DB 停止中)'; }
+  else if (!lr) st.rapid = 'まだ依頼なし';
+  else { const m = {REQUESTED:['busy','比較待ち'], CLAIMED:['busy','着手'], RUNNING:['busy','比較中'], SUCCEEDED:['good','前回は一致'], FAILED:['ng','前回は差分あり'], ABORTED:['ng','前回は中止']}[lr.rapid]; add('rapid', m[0]); st.rapid = m[1]; }
+  if (s.db === 'down') st.final = '見えない(DB 停止中)';
+  else if (!s.final) st.final = 'まだ動かしていない';
+  else if (s.final.status === 'SUCCEEDED'){ add('final', 'good'); st.final = '一致(終了コード 0)'; }
+  else if (s.final.status === 'FAILED'){ add('final', 'ng'); st.final = '差分あり(終了コード ' + s.final.exit + ')'; }
+  else { add('final', 'busy'); st.final = '実行中'; }
+  const an = parseAnomalies(s.anomalies).rows;
+  st.patrol = an.length ? `未対応の異常 ${an.length} 件` : '異常なし';
+  if (an.some(r => r.level === 'error')) add('patrol', 'ng'); else if (!an.length) add('patrol', 'good');
+  if (s.db === 'down'){ add('db', 'ng'); st.db = '停止中'; } else st.db = '稼働中';
+  st.gate = '入口'; st.sched = ''; st.ops = ''; st.cmd = '中止・やり直し・結果の確認';
+  const rc = f.exit !== '' ? `結果は終了コード ${f.exit}` : '';
+  if (f.who === 'sched' || f.who === 'start'){
+    add('sched', 'act'); st.sched = f.who === 'start' ? '結果を待っている' : rc;
+    if (/hang-detector/.test(cmd)){ on.add('sched-patrol'); add('patrol', 'tgt'); }
+    else if (/final-crosscheck-runner/.test(cmd)){ on.add('sched-final'); add('final', 'tgt'); }
+    else { on.add('sched-gate'); add('gate', 'tgt'); if (s.flags.BLUE_MODE === 'foreground') on.add('gate-fore'); if (s.flags.GREEN_MODE === 'foreground') on.add('gate-back'); }
+  } else if (f.who === 'ops' || f.who === 'look'){
+    add('ops', 'act'); st.ops = rc; on.add('ops-cmd'); add('cmd', 'tgt');
+    const name = (cmd.match(/^[\w-]+\.sh/) || [''])[0];
+    const tg = /abort-green|background-rerun/.test(name) ? ['back', 'back を操作'] : /rapid-crosscheck-result/.test(name) ? ['rapid', '速報比較の結果を読む'] : /list-anomalies/.test(name) ? ['patrol', '見回りの記録を読む'] : /run-lineage|hang-detect-trend/.test(name) ? ['db', '管理 DB を読む'] : [null, '実行ごとの記録(ファイル)を読む'];
+    st.cmd = (name || '記録を直接見る') + ':' + tg[1];
+    if (tg[0]) add(tg[0], 'tgt');
+  } else if (f.who === 'env'){
+    if (/管理 DB/.test(f.title)) add('db', 'tgt');
+    else if (/back/.test(f.title) && !/fore/.test(f.title)) add('back', 'tgt');
+    if (/feature-flag/.test(cmd)){ add('fore', 'tgt'); add('back', 'tgt'); }
+  }
+  const edge = (k, extra = '') => `<path class="ed ${on.has(k) ? 'on' : ''} ${extra}" d="${EDGES[k]}" marker-end="url(#ah${on.has(k) ? 'o' : ''})"/>`;
+  const em = m => m === 'off' ? 'hide' : m === 'background' ? 'dash' : '';
+  const rapidOff = s.flags.RAPID_CROSSCHECK_MODE === 'off' ? 'hide' : '';
+  let h = `<h2>構成図 <span style="font-weight:400;letter-spacing:0">このコマで呼ばれたところと、各部の状態</span></h2>
+  <svg viewBox="0 0 700 286" role="img" aria-label="構成図。${esc(WHO[f.who])}。${Object.entries(st).filter(([, v]) => v).map(([k, v]) => NODES[k].name + ' ' + v).map(esc).join('、')}">
+  <defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="var(--line)"/></marker>
+  <marker id="aho" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="var(--accent)"/></marker></defs>
+  ${edge('sched-gate')}${edge('gate-fore', em(s.flags.BLUE_MODE))}${edge('gate-back', em(s.flags.GREEN_MODE))}${edge('fore-rapid', rapidOff)}${edge('back-rapid', rapidOff)}${edge('sched-patrol')}${edge('sched-final')}${edge('ops-cmd')}
+  <text class="edl" x="118" y="126">日次のジョブ</text><text class="edl" x="56" y="186">定期のジョブ</text>`;
+  for (const [k, n] of Object.entries(NODES)){
+    const one = !st[k];
+    h += `<g class="nd ${cls[k] || ''}"><rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="8"/>
+      <text class="nm" x="${n.x + 10}" y="${n.y + (one ? n.h / 2 + 4 : n.h / 2 - 3)}">${esc(n.name)}</text>${one ? '' : `<text class="stt" x="${n.x + 10}" y="${n.y + n.h / 2 + 14}">${esc(st[k])}</text>`}</g>`;
+  }
+  h += `</svg><p class="legend" style="margin-top:2px">実線は結果を返す本番、破線は裏で動く検証側。太い線と太い枠は、このコマで呼ばれたところです。</p>`;
+  $('dia').innerHTML = h;
+}
+
+// ---- グラフ: 場面の中で、実行ごとの状態がコマごとにどう変わったか
+function cellOf(v, waiting){
+  if (v == null) return waiting ? ['s-run', '…', '開始待ち'] : null;
+  if (v === 'running') return ['s-run', '▶', '実行中'];
+  if (v === 'aborted') return ['s-bad', '■', '中止'];
+  const c = v.replace('exit ', '');
+  return [c === '0' ? 's-ok' : 's-bad', c, '終了コード ' + c];
+}
+function rapidCell(v, db){
+  if (db === 'down') return ['s-none', '?', '管理 DB 停止中で見えない'];
+  if (v == null) return null;
+  return {REQUESTED:['s-run','…','依頼済み(比較待ち)'], CLAIMED:['s-run','▶','着手'], RUNNING:['s-run','▶','比較中'], SUCCEEDED:['s-ok','＝','一致'], FAILED:['s-bad','≠','差分あり'], ABORTED:['s-bad','■','中止']}[v];
+}
+function renderGraph(){
+  const sc = F[cur].scene, idx = F.map((f, i) => i).filter(i => F[i].scene === sc), first = idx[0];
+  const known = new Set(first > 0 ? F[first - 1].snap.runs.map(r => r.id) : []);
+  const ids = [];
+  idx.forEach(i => F[i].snap.runs.forEach(r => { if (!known.has(r.id)){ known.add(r.id); ids.push(r.id); } }));
+  const cell = (i, c, tipText) => `<button type="button" class="c ${c ? c[0] : ''} ${i === cur ? 'cur' : ''}" data-i="${i}" data-tip="${esc(tipText)}" aria-label="${esc(tipText)}">${c ? c[1] : ''}</button>`;
+  let h = `<h2>状態の移り変わり <span style="font-weight:400;letter-spacing:0">場面 ${sc} のコマ(横)と、この場面で起動した実行(縦)</span></h2><div class="gwrap"><div class="g" style="grid-template-columns:max-content repeat(${idx.length},minmax(19px,1fr))">`;
+  h += `<span class="rl">コマ</span>` + idx.map(i => `<button type="button" class="c hd ${i === cur ? 'cur' : ''}" data-i="${i}" data-tip="${esc(`コマ ${i + 1}: ${F[i].title}`)}">${i + 1}</button>`).join('');
+  h += `<span class="rl"><b>呼び出し元への終了コード</b></span>` + idx.map(i => { const f = F[i]; return cell(i, f.exit === '' ? null : [f.exit === '0' ? 's-ok' : 's-bad', f.exit], `コマ ${i + 1}: ${f.title}。${f.exit === '' ? '結果なし' : WHO[f.who] + 'に終了コード ' + f.exit}`); }).join('');
+  h += `<span class="rl"><b>片付いていない異常の件数</b></span>` + idx.map(i => { const n = parseAnomalies(F[i].snap.anomalies).rows.length; return cell(i, [n ? 's-bad' : 's-none', String(n)], `コマ ${i + 1}: 片付いていない異常 ${n} 件`); }).join('');
+  for (const id of ids){
+    const m = id.match(/^(\d{8}T\d{6})-(.+)-([0-9a-f]{8})$/), job = m ? m[2] : id;
+    h += `<span class="sep"></span>`;
+    for (const [key, label] of [['blue', 'fore'], ['green', 'back'], ['rapid', '速報比較']]){
+      h += `<span class="rl">${key === 'blue' ? `<b>${esc(job)}</b> ` : ''}${label}</span>`;
+      h += idx.map(i => {
+        const r = F[i].snap.runs.find(x => x.id === id);
+        if (!r) return cell(i, null, `コマ ${i + 1}: ${job} はまだ起動していない`);
+        const md = r.modes || {};
+        const c = key === 'rapid' ? rapidCell(r.rapid, F[i].snap.db) : cellOf(r[key], key === 'green' ? md.green === 'background' && md.blue === 'foreground' && r.blue != null : md.blue === 'background' && md.green === 'foreground' && r.green != null);
+        return cell(i, c, `コマ ${i + 1}: ${job} の ${label} は ${c ? c[2] : key === 'rapid' ? '依頼なし' : '動かさない'}`);
+      }).join('');
+    }
+  }
+  h += `</div></div><div class="lg"><span><b class="c s-ok" style="background:var(--ok-bg);color:var(--ok)">0</b>終了コード 0</span><span><b style="background:var(--bad-bg);color:var(--bad)">9</b>0 以外の終了コード</span><span><b style="background:var(--warn-bg);color:var(--warn)">▶</b>実行中</span><span><b style="background:var(--warn-bg);color:var(--warn)">…</b>開始待ち・比較待ち</span><span><b style="background:var(--bad-bg);color:var(--bad)">■</b>中止</span><span><b style="background:var(--ok-bg);color:var(--ok)">＝</b>比較が一致</span><span><b style="background:var(--bad-bg);color:var(--bad)">≠</b>差分あり</span><span>空欄は、動かさない・依頼なし</span></div>`;
+  const keep = $('gr').querySelector('.gwrap'), sl = keep ? keep.scrollLeft : 0, stp = keep ? keep.scrollTop : 0;
+  $('gr').innerHTML = h;
+  const w = $('gr').querySelector('.gwrap'); w.scrollLeft = sl; w.scrollTop = stp;
+  const curCell = w.querySelector('.c.hd.cur');
+  if (curCell && (curCell.offsetLeft + 30 > w.scrollLeft + w.clientWidth || curCell.offsetLeft - 190 < w.scrollLeft)) w.scrollLeft = Math.max(0, curCell.offsetLeft - w.clientWidth / 2);
+  w.querySelectorAll('.c').forEach(b => {
+    b.onclick = () => { stop(); go(+b.dataset.i); };
+    b.onmouseenter = b.onfocus = () => { const t = $('tip'), r = b.getBoundingClientRect(); t.textContent = b.dataset.tip; t.style.display = 'block'; t.style.left = Math.max(8, Math.min(innerWidth - t.offsetWidth - 8, r.left + r.width / 2 - t.offsetWidth / 2)) + 'px'; t.style.top = (r.top - t.offsetHeight - 6 < 0 ? r.bottom + 6 : r.top - t.offsetHeight - 6) + 'px'; };
+    b.onmouseleave = b.onblur = () => { $('tip').style.display = 'none'; };
+  });
+}
+
+let listScene = null;
+// ヘッダの下に、いまの場面のコマだけを 1 行で並べる
+function renderFrames(){
+  const sc = F[cur].scene, box = $('list');
+  if (sc !== listScene){
+    listScene = sc;
+    box.innerHTML = F.map((f, i) => f.scene !== sc ? '' : `<button class="item" type="button" data-i="${i}" title="${esc(f.title)}"><span class="n">${i + 1}</span><span class="t">${esc(f.title)}</span>${f.exit === '' ? '' : `<span class="rc ${f.exit === '0' ? '' : 'bad'}">→${esc(f.exit)}</span>`}</button>`).join('');
+    box.querySelectorAll('.item').forEach(b => b.onclick = () => { stop(); go(+b.dataset.i); });
+    box.scrollLeft = 0;
+  }
+  box.querySelectorAll('.item').forEach(b => b.setAttribute('aria-current', +b.dataset.i === cur));
+  const it = box.querySelector('.item[aria-current="true"]');
+  // いまのコマを中央に置き、前後のコマが両側に見えるようにする
+  if (it) box.scrollLeft = it.offsetLeft - box.offsetLeft - (box.clientWidth - it.offsetWidth) / 2;
+}
+function renderList(){
+  $('scenes').innerHTML = Object.entries(SCENES).map(([k, n]) => `<button class="scene" type="button" data-s="${k}">${k} ${esc(n)}</button>`).join('');
+  $('scenes').querySelectorAll('.scene').forEach(b => b.onclick = () => { stop(); go(F.findIndex(f => f.scene === b.dataset.s)); });
+}
+function go(i){
+  cur = Math.max(0, Math.min(F.length - 1, i));
+  renderAct(); renderState(); renderDiagram(); renderGraph();
+  $('tip').style.display = 'none';
+  $('pos').textContent = `${cur + 1} / ${F.length}`;
+  $('seek').value = cur;
+  $('prev').disabled = $('first').disabled = cur === 0;
+  $('next').disabled = cur === F.length - 1;
+  renderFrames();
+  $('scenes').querySelectorAll('.scene').forEach(b => b.setAttribute('aria-current', b.dataset.s === F[cur].scene));
+  const sb = $('scenes'), chip = sb.querySelector('.scene[aria-current="true"]');
+  if (chip && (chip.offsetLeft < sb.scrollLeft + 20 || chip.offsetLeft + chip.offsetWidth > sb.scrollLeft + sb.clientWidth - 20)) sb.scrollLeft = chip.offsetLeft - 40;
+}
+function stop(){ if (timer){ clearInterval(timer); timer = null; } $('play').textContent = '▶ 再生'; }
+function play(){
+  if (timer) return stop();
+  if (cur === F.length - 1) go(0);
+  $('play').textContent = '■ 停止';
+  timer = setInterval(() => { if (cur >= F.length - 1) stop(); else go(cur + 1); }, +$('speed').value);
+}
+$('play').onclick = play;
+$('prev').onclick = () => { stop(); go(cur - 1); };
+$('next').onclick = () => { stop(); go(cur + 1); };
+$('first').onclick = () => { stop(); go(0); };
+$('seek').max = F.length - 1;
+$('seek').oninput = e => { stop(); go(+e.target.value); };
+$('speed').onchange = () => { if (timer){ stop(); play(); } };
+addEventListener('keydown', e => {
+  if (e.target.matches('select,input[type=range]')) return;
+  if (e.key === 'ArrowRight'){ stop(); go(cur + 1); e.preventDefault(); }
+  else if (e.key === 'ArrowLeft'){ stop(); go(cur - 1); e.preventDefault(); }
+  else if (e.key === ' ' && !e.target.matches('button')){ play(); e.preventDefault(); }
+});
+$('foot').textContent = D.env + ' ' + D.foot;
+renderList();
+go(0);
+</script>
+</body>
+</html>

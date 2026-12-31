@@ -49,6 +49,20 @@ podman rm -f -v sample-batch-db-host sample-batch-db-podman sample-batch-db-ssh 
 rm -rf ~/relay-gate-verify
 ```
 
+### 検証の様子をコマ送りで見る
+
+場面を順に動かしたときの様子を、1 コマずつ再生できるページにしてあります。
+
+<https://tkhr-sait.github.io/sample-batch-back/>
+
+コマごとに、実行したコマンド、呼び出し元(ジョブスケジューラや運用者)に返った標準出力・標準エラー・終了コード、その時点の状況(fore と back の実行状態、比較の結果、異常の一覧、新旧の出力の差分)が見られます。出力は、実際に動かして採取したものです。
+
+ページ(`docs/index.html`)を作り直すには、サーバーで直接動かす形(`host`)の環境で次を動かします。`jq`、`bc`、`python3` も要ります。5 分ほどかかります。
+
+```sh
+relay-gate/setup.sh host && relay-gate/replay/capture.sh host
+```
+
 ## 検証で分かった注意点
 
 relay-gate は、back を本番の実績と同じ順番で動かします。前のジョブの back が終わる前に、次の back が動くことはありません。確かめるには次を動かします。
